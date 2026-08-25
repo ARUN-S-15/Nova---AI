@@ -23,7 +23,18 @@ export function useTriggerAnalysis() {
 export function useAnalysisStatus(jobId: string | null) {
   return useQuery({
     queryKey: ['analysisStatus', jobId],
-    queryFn: () => getAnalysisStatus(jobId!),
+    queryFn: async () => {
+      const data = await getAnalysisStatus(jobId!);
+      // Cache to sessionStorage so Agents/Datasets pages can read real profile info
+      if (data && jobId) {
+        const existing: Record<string, any> = JSON.parse(
+          sessionStorage.getItem('autods_job_results') ?? '{}'
+        );
+        existing[jobId] = data;
+        sessionStorage.setItem('autods_job_results', JSON.stringify(existing));
+      }
+      return data;
+    },
     enabled: !!jobId,
     // Poll every 2 seconds if not complete and no error
     refetchInterval: (query) => {

@@ -29,12 +29,35 @@ export function UploadDatasetCard({ onJobStarted }: { onJobStarted: (jobId: stri
       // 1. Upload
       const uploadRes = await uploadMutation.mutateAsync({ file, projectId });
       const datasetId = uploadRes.dataset_id;
-      
+
       // 2. Trigger Analysis
       const analysisRes = await triggerMutation.mutateAsync({ datasetId, projectId, goal });
-      
+      const jobId = analysisRes.job_id || projectId;
+
+      // 3. Persist to sessionStorage so Agents + Datasets pages can read real data
+      const existingIds: string[] = JSON.parse(
+        sessionStorage.getItem('autods_job_ids') ?? '[]'
+      );
+      if (!existingIds.includes(jobId)) {
+        sessionStorage.setItem(
+          'autods_job_ids',
+          JSON.stringify([jobId, ...existingIds])
+        );
+      }
+      const datasetMap: Record<string, any> = JSON.parse(
+        sessionStorage.getItem('autods_datasets') ?? '{}'
+      );
+      datasetMap[jobId] = {
+        id: datasetId,
+        name: file.name,
+        storage_uri: '',
+        project_id: projectId,
+        createdAt: new Date().toISOString(),
+      };
+      sessionStorage.setItem('autods_datasets', JSON.stringify(datasetMap));
+
       toast.success('Analysis started in the background!');
-      onJobStarted(analysisRes.job_id || projectId);
+      onJobStarted(jobId);
 
     } catch (error: any) {
       toast.error(error.response?.data?.detail || error.message || 'Failed to start analysis');
