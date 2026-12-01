@@ -12,7 +12,7 @@ from sqlalchemy.future import select
 from pydantic import BaseModel, EmailStr
 
 from db.session import get_async_db
-from db.models.user import User, RoleEnum
+from models.user import User
 from services.auth_service import (
     verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token
 )
@@ -25,7 +25,7 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
     confirmPassword: str | None = None
-    role: RoleEnum = RoleEnum.VIEWER
+    role: str = "viewer"
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -53,13 +53,8 @@ class ApiResponse(BaseModel):
     message: str
     data: AuthResponse
 
-def _role_for_frontend(role: RoleEnum) -> str:
-    role_map = {
-        RoleEnum.ADMIN: "admin",
-        RoleEnum.ANALYST: "analyst",
-        RoleEnum.VIEWER: "viewer",
-    }
-    return role_map.get(role, "viewer")
+def _role_for_frontend(role: str) -> str:
+    return role.lower() if role else "viewer"
 
 def _display_name(user: User, fallback_name: str | None = None) -> str:
     if fallback_name:
@@ -67,9 +62,10 @@ def _display_name(user: User, fallback_name: str | None = None) -> str:
     return user.email.split("@", 1)[0]
 
 def _auth_response(user: User, name: str | None = None) -> ApiResponse:
-    access_token = create_access_token(data={"sub": str(user.id), "role": user.role.value})
+    access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
     refresh_token = create_refresh_token(data={"sub": str(user.id)})
     now = datetime.now(timezone.utc).isoformat()
+    display_name = name or user.full_name or user.email.split("@", 1)[0]
     return ApiResponse(
         success=True,
         message="Authenticated successfully",
@@ -77,7 +73,7 @@ def _auth_response(user: User, name: str | None = None) -> ApiResponse:
             user=UserResponse(
                 id=str(user.id),
                 email=user.email,
-                name=_display_name(user, name),
+                name=display_name,
                 role=_role_for_frontend(user.role),
                 createdAt=now,
                 updatedAt=now,
@@ -105,7 +101,7 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_async_d
         email=user_data.email,
         hashed_password=get_password_hash(user_data.password),
         role=user_data.role,
-        is_verified=False
+        full_name=user_data.name,
     )
     db.add(new_user)
     await db.commit()
@@ -153,14 +149,20 @@ async def refresh_token(response: Response, refresh_token: str = None, db: Async
     user_id = payload.get("sub")
     
     # Validate user exists
-    result = await db.execute(select(User).where(User.id == int(user_id)))
+    result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalars().first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
         
-    new_access_token = create_access_token(data={"sub": str(user.id), "role": user.role.value})
+    new_access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
     
     return {"access_token": new_access_token, "token_type": "bearer"}
+
+@router.post("/logout")
+async def logout(response: Response):
+    """Clear the HttpOnly refresh token cookie."""
+    response.delete_cookie(key="refresh_token", httponly=True, samesite="lax")
+    return {"success": True, "message": "Logged out successfully"}
 
 @router.get("/me", response_model=UserResponse)
 async def read_users_me(current_user: User = Depends(get_current_user)):
